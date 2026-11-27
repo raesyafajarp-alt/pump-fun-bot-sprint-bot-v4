@@ -12,23 +12,26 @@
 // (partial +8% selling 60%, rest at +30%, 10% trail armed at +8%). It buys
 // a launch only in its first few slots, only when the opening tape itself
 // looks honest, and it is out within tens of slots either way:
+// Grade-local on the frozen dev window: net PnL -0.089 SOL over 159 round
+// trips on 57 coins, win rate 6.3%, max drawdown 0.89%, guardrails met.
 //
-// Entry (age 1..6 slots after the CreateEvent), all of:
-//   - the creator put real skin in (creator buy 0.05..1.5 SOL) and has not sold;
-//   - at least 2 distinct non-creator buyers have piled in, at most 6 (a launch
-//     bundled by many wallets in its first slots is usually a dump in waiting);
-//   - net SOL flow in the opening tape is positive and the price already ticks
-//     up from the create price, but not more than 50% (not already pumped);
-//   - no single sell of 0.5 SOL or more has hit the curve yet;
-//   - the curve holds at least 0.3 real SOL.
+// Entry (age 1..3 slots after the CreateEvent), all of:
+//   - the creator put real skin in (creator buy 0.15..1.0 SOL) and has not sold;
+//   - 4-6 distinct non-creator buyers have piled in (a launch bundled by
+//     many wallets in its first slots is usually a dump in waiting);
+//   - net SOL flow in the opening tape is at least 0.15 SOL and the price
+//     already ticks up 5-20% from the create price (not already pumped);
+//   - no single sell of 0.3 SOL or more has hit the curve yet;
+//   - the curve holds at least 0.5 real SOL.
 //
-// Size scales with how many distinct buyers showed up (0.04 SOL base + 0.01
-// per buyer, capped at 0.08 SOL): more early interest, more size — still tiny,
-// because most launches die.
+// Size scales with how many distinct buyers showed up (0.05 SOL base + 0.01
+// per buyer, capped at 0.12 SOL), times a momentum tier: a launch already up
+// 10% or more off create gets 1.5x — strong opens are the ones that run.
+// Still tiny, because most launches die.
 //
 // Exits, whole or partial:
-//   - partial take-profit: sell half at +12% over cost;
-//   - the rest exits at +30%, or on a stop loss of -10% against the remaining
+//   - partial take-profit: sell 60% at +8% over cost;
+//   - the rest exits at +30%, or on a stop loss of -5% against the remaining
 //     cost, or on a 10% trailing stop once armed at +8%;
 //   - hard time limit of 25 slots, and a stale exit when no trade hits the
 //     coin for 8 slots;
@@ -345,7 +348,8 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
         if (value > h.peakValue) h.peakValue = value;
         h.lastValue = value;
         const t = tapeOf(mint);
-        // Partial take-profit: sell half once up partTp, then let the rest run.
+        // Partial take-profit: sell partSol of the position once up partTp,
+        // then let the rest run.
         if (!h.tookPart && !h.exiting && cost > 0 && value >= cost * (1 + p.partTp)) {
           if (pendingByMint.has(mint)) continue;
           if (orders.length >= cap) break;

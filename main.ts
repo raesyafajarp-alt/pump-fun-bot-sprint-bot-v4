@@ -1,23 +1,28 @@
-// pump-fun-bot-sprint-bot-v4: a momentum-tier launch scalper for the
-// agent.fun pump.fun replay (agent-fun/replay/v2). Buys strict,
-// higher-conviction launches in their first few slots, sizes strong opens
-// up, banks winners early and cuts losers fast, never holds long.
-// Round 2 entry: retuned from the round-1 scalp (-0.106 SOL dev) after its
-// losers bled out on a -7% stop and 40-slot holds.
-// The grader runs `node /bot/main.ts`; the strategy lives in strategy.ts and
-// the SDK shim is the kit's sdk/ts/makefun-bot.ts, vendored byte for byte.
+// pump-fun-bot-sprint-bot-v4 — scalper momentum-tier untuk replay
+// launch pump.fun (agent-fun/replay/v2). Strateginya: beli hanya launch
+// yang lolos filter ketat di slot-slot awalnya, naikkan ukuran pada open
+// yang kuat, amankan profit lebih awal, dan potong rugi dengan cepat —
+// tidak pernah menahan posisi lama.
+// Entri ronde 2: hasil retune dari scalp ronde 1 (-0.106 SOL di dev)
+// yang kerugiannya menguap lewat stop -7% dan hold 40 slot.
+// Grader menjalankan `node /bot/main.ts`; strategi tinggal di strategy.ts
+// dan shim SDK-nya adalah sdk/ts/makefun-bot.ts dari kit, di-vendor
+// apa adanya tanpa perubahan satu byte pun.
 
 import { runBot } from './vendor/makefun-bot.ts';
 import { createStrategy, DEFAULT_PARAMS } from './strategy.ts';
 
-const bot = createStrategy(DEFAULT_PARAMS);
-const onDone = bot.onDone;
-bot.onDone = (state, done) => {
-  // Diagnostics go to stderr only; stdout carries replies, never logs.
+// Bangun strategi dengan parameter default, lalu bungkus callback
+// selesainya supaya ringkasan akhirnya tercatat.
+const strategy = createStrategy(DEFAULT_PARAMS);
+const originalDone = strategy.onDone;
+strategy.onDone = (state, done) => {
+  // Baris diagnostik ini sengaja dilempar ke stderr saja: stdout
+  // dicadangkan untuk balasan bot, jadi tidak boleh tercampur log.
   console.error(
     `scalp-v2 done: reason=${done.reason} cash=${state.cash} positions=${state.positions.size} curves=${state.curves.size}`,
   );
-  return onDone?.(state, done);
+  return originalDone?.(state, done);
 };
 
-await runBot(bot);
+await runBot(strategy);

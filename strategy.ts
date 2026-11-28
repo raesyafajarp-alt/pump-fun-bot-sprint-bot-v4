@@ -1,48 +1,77 @@
-// Launch scalp v2 — a fresh-launch scalper for the pump.fun bonding-curve
+// Launch scalp v3 — a fresh-launch scalper for the pump.fun bonding-curve
 // replay (agent-fun/replay/v2).
 //
-// Round 1 taught the hard lesson (dev window: net PnL -0.106 SOL, 173 round
-// trips on 75 coins, win rate only 5.8%): the first scalp bled out on its
-// losers — a -7% stop and 40-slot holds let dead curves grind the account
-// down, while the +50% take-profit almost never printed. So this version
-// (a) only takes stricter, higher-conviction launches (4-6 distinct buyers,
-// stronger net flow, a tighter runup band, more dev skin, a deeper curve),
-// (b) sizes by momentum tier (a strong runup gets 1.5x), and (c) dumps
-// losers far faster (-5% stop, 25-slot cap, 8-slot stale) while banking
-// winners earlier (partial +8% selling 60%, rest at +30%, 10% trail armed
-// at +8%). It buys a launch only in its first few slots, only when the
-// opening tape itself looks honest, and it is out within tens of slots
-// either way:
-// Grade-local on the frozen dev window: net PnL -0.089 SOL over 159 round
-// trips on 57 coins, win rate 6.3%, max drawdown 0.89%, guardrails met.
+// Round 2's post-mortem (dev window: net PnL -0.089 SOL, 159 round trips on
+// 57 coins, win rate 6.3%, max drawdown 0.89%):
+//   1. The size cap starved every trade. Buys on one mint in one reply may
+//      spend at most 1% of the curve's real SOL reserve, and r2's minRqSol
+//      of 0.5 SOL meant a typical buy was only ~0.005-0.01 SOL. The fixed
+//      tx fee (0.000105 SOL per order, 0.00021 per round trip) was 2-4% of
+//      such a stake, plus ~2.5% of curve fees both ways, so each round trip
+//      started ~5-7% underwater before the price moved at all.
+//   2. Entry bought the top. A 5-20% runup inside the first 1-3 slots,
+//      plus the 2-slot fill latency, means buying after the dev and the
+//      earliest buyers already marked the coin up; those coins fade, so
+//      the -5% stop did almost all the work (win rate 6.3%).
+//   3. Exits mismatched the tape. +8%/+30% take-profits almost never
+//      printed on a window where most launches die within tens of slots,
+//      while the stop locked in -5% plus friction on nearly every trade.
+//   4. Momentum-tier sizing (1.5x on a >=10% runup) doubled down on the
+//      worst entries: the biggest size went to the most-pumped coins.
+//   5. Probe round trips were guaranteed losers (buy then immediately sell
+//      is about -5% each) and the pacing targets (300 fills / 30 coins)
+//      fired them far beyond the 20-coin guardrail need.
 //
-// Entry (age 1..3 slots after the CreateEvent), all of:
-//   - the creator put real skin in (creator buy 0.15..1.0 SOL) and has not sold;
-//   - 4-6 distinct non-creator buyers have piled in (a launch bundled by
-//     many wallets in its first slots is usually a dump in waiting);
-//   - net SOL flow in the opening tape is at least 0.15 SOL and the price
-//     already ticks up 5-20% from the create price (not already pumped);
+// So v3 flips the entry: wait for depth, then buy the breather, not the
+// spike. A coin must have at least 3 real SOL (so a 0.03 SOL buy fits the
+// 1% cap and tx fees are ~0.7% of stake), have run at least 5% off create,
+// then pulled back at least 3% from its intra-tape peak while still above
+// create — the first push is over, the tape is still alive, and the bot is
+// not exit liquidity for the opening pump. Size is flat (no momentum tier,
+// no per-buyer top-up), buy slippage is tight (300 bps) so a fill that ran
+// away during latency is refused, exits bank earlier (+6% partial on half,
+// +15% on the rest, -4% stop), and probes exist only to top the coin count
+// up to the guardrail. Grade-local on the frozen dev window is the check;
+// the final tape does not exist yet, so nothing here is tuned per coin.
+//
+// Entry (age 2..20 slots after the CreateEvent), all of:
+//   - the creator put real skin in (creator buy 0.05..1.0 SOL) and has not sold;
+//   - at least 3 distinct non-creator buyers have piled in;
+//   - net SOL flow in the opening tape is at least 0.1 SOL;
+//   - the price ran at least 5% off create, then pulled back at least 3%
+//     from its peak, while still at or above the create price;
 //   - no single sell of 0.3 SOL or more has hit the curve yet;
-//   - the curve holds at least 0.5 real SOL.
+//   - the curve holds at least 3 real SOL.
 //
-// Size grows with how many distinct buyers showed up (0.05 SOL base + 0.01
-// per buyer, capped at 0.12 SOL), times a momentum tier: a launch already up
-// 10% or more off create gets 1.5x — strong opens are the ones that run.
-// Still tiny, because most launches die.
+// Sizing math (why 0.03 SOL on >= 3 real SOL). A round trip pays the fixed
+// tx fee twice (0.000105 SOL per order = 0.00021 SOL) plus ~2.5% of curve
+// fees both ways. On a 0.03 SOL stake that is ~0.7% tx + ~2.5% curve =
+// ~3.2% of stake; on r2's typical ~0.007 SOL buy it was ~5-7%. The 1%
+// real-reserve cap means a 0.03 SOL buy needs >= 3 real SOL on the curve,
+// which is exactly the minRqSol floor — size and depth are one decision,
+// not two. A full winner (half at +6%, rest at +15%) nets ~+7% after
+// friction; a full stop-out nets ~-7%; a partial-then-stop nets ~-2%.
+// The edge therefore has to come from picking breathers that re-run, not
+// from sizing: the flat size keeps every entry's risk identical and the
+// 0.5 SOL exposure cap (5 main slots x 0.03 SOL = 0.15 SOL max) is a real
+// guard, not a decoration.
+//
+// Size is flat 0.03 SOL per first buy (capped by the 1% real-reserve cap).
 //
 // Exits, whole or partial:
-//   - partial take-profit: sell 60% at +8% over cost;
-//   - the rest exits at +30%, or on a stop loss of -5% against the remaining
-//     cost, or on a 10% trailing stop once armed at +8%;
-//   - hard time limit of 25 slots, and a stale exit when no trade hits the
-//     coin for 8 slots;
+//   - partial take-profit: sell 50% at +6% over cost;
+//   - the rest exits at +15%, or on a stop loss of -4% against the remaining
+//     cost, or on a 6% trailing stop once armed at +6%;
+//   - hard time limit of 30 slots, and a stale exit when no trade hits the
+//     coin for 10 slots;
 //   - instant exit when the creator sells or a single sell of 1 SOL or more
 //     lands while the bot holds.
 //
 // Guardrail pacing: the run must end with round trips of >= 0.01 SOL on at
-// least 20 coins. When the bot's own fills or distinct coins lag a pace set
-// in block time, it opens tiny probe round trips (buy probeSol, sell it all
-// as soon as the buy lands) on liquid curves until it is back on pace.
+// least 20 coins. Only when the bot's own fills or distinct coins lag a pace
+// set in block time does it open a tiny probe round trip (buy probeSol, sell
+// it all as soon as the buy lands) on a liquid curve, and at most one probe
+// at a time, until it is back on pace.
 //
 // A drawdown brake stops new entries (exits still run) once the bot's equity
 // has fallen 40% from its peak, keeping max drawdown well under the 50% cap.
@@ -69,13 +98,16 @@ export interface Params {
   /** Price now over the create price: lower bound / upper bound. */
   minRunup: number;
   maxRunup: number;
+  /** The price must have peaked at least this far above create, then pulled
+   *  back at least this share from that peak, to count as a breather. */
+  minPeakRunup: number;
+  minPullback: number;
   /** Skip the coin when any single sell so far reaches this many SOL. */
   maxEarlySellSol: number;
   /** Curve real SOL at entry must clear this floor. */
   minRqSol: number;
-  /** Base buy size in SOL, plus a per-buyer top-up, capped at maxFirstSol. */
+  /** Flat buy size in SOL, capped at maxFirstSol (kept equal: one size). */
   baseSol: number;
-  perBuyerSol: number;
   maxFirstSol: number;
   /** Smallest buy worth sending. */
   minBuySol: number;
@@ -122,41 +154,42 @@ export interface Params {
 // with grade-local; no per-coin tuning against the final tape (it does not
 // exist yet).
 export const DEFAULT_PARAMS: Params = {
-  minAge: 1,
-  maxAge: 3,
-  minDevBuySol: 0.15,
+  minAge: 2,
+  maxAge: 20,
+  minDevBuySol: 0.05,
   maxDevBuySol: 1.0,
-  minBuyers: 4,
-  maxBuyers: 6,
-  minNetSol: 0.15,
-  minRunup: 1.05,
-  maxRunup: 1.2,
+  minBuyers: 3,
+  maxBuyers: 12,
+  minNetSol: 0.1,
+  minRunup: 1.0,
+  maxRunup: 1.3,
+  minPeakRunup: 1.05,
+  minPullback: 0.03,
   maxEarlySellSol: 0.3,
-  minRqSol: 0.5,
-  baseSol: 0.05,
-  perBuyerSol: 0.01,
-  maxFirstSol: 0.12,
-  minBuySol: 0.01,
-  buySlipBps: 10000,
-  partTp: 0.08,
-  partSol: 0.6,
-  takeProfit: 0.3,
-  stopLoss: 0.05,
-  trail: 0.1,
-  trailArm: 0.08,
-  maxHold: 25,
-  staleSlots: 8,
+  minRqSol: 3.0,
+  baseSol: 0.03,
+  maxFirstSol: 0.03,
+  minBuySol: 0.02,
+  buySlipBps: 300,
+  partTp: 0.06,
+  partSol: 0.5,
+  takeProfit: 0.15,
+  stopLoss: 0.04,
+  trail: 0.06,
+  trailArm: 0.06,
+  maxHold: 30,
+  staleSlots: 10,
   bigSellSol: 1,
   cooldown: 120,
   maxEntries: 1,
   maxMain: 5,
   ddBrake: 0.4,
-  targetCoins: 30,
-  targetFills: 300,
+  targetCoins: 22,
+  targetFills: 44,
   paceSecs: 14400,
   probeSol: 0.011,
-  maxProbes: 2,
-  maxExposureSol: 2,
+  maxProbes: 1,
+  maxExposureSol: 0.5,
 };
 
 const LAMPORTS = 1e9;
@@ -176,6 +209,8 @@ interface Tape {
   creator: string | null;
   /** Price (vq over vt) at the CreateEvent. */
   createPrice: number;
+  /** Highest price (vq over vt) seen on the tape since create. */
+  peakPrice: number;
   devBuy: number;
   devSold: boolean;
   buyers: Set<string>;
@@ -204,6 +239,8 @@ interface Held {
 export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
   const tapes = new Map<Pubkey, Tape>();
   const held = new Map<Pubkey, Held>();
+  /** Young curves still inside the entry age window, in first-seen order. */
+  const watch = new Set<Pubkey>();
   /** Probe round trips in flight, by mint: false while buying, true once selling. */
   const probes = new Map<Pubkey, boolean>();
   /** The bot's own filled orders, and the coins they were on (harness closes excluded). */
@@ -221,6 +258,7 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
         created: null,
         creator: null,
         createPrice: 0,
+        peakPrice: 0,
         devBuy: 0,
         devSold: false,
         buyers: new Set(),
@@ -246,20 +284,24 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
     if (t.devBuy < p.minDevBuySol || t.devBuy > p.maxDevBuySol) return 0;
     if (t.buyers.size < p.minBuyers || t.buyers.size > p.maxBuyers) return 0;
     if (rqSol < p.minRqSol) return 0;
-    if (t.createPrice <= 0) return 0;
+    if (t.createPrice <= 0 || t.peakPrice <= 0) return 0;
     const runup = price / t.createPrice;
     if (runup < p.minRunup || runup > p.maxRunup) return 0;
+    // Buy the breather, not the spike: the tape must have peaked at least
+    // minPeakRunup off create, then pulled back at least minPullback from
+    // that peak, while still holding at or above the create price.
+    if (t.peakPrice < t.createPrice * p.minPeakRunup) return 0;
+    if (price > t.peakPrice * (1 - p.minPullback)) return 0;
     let net = 0;
     for (const tr of t.trades) {
       if (!tr.buy && tr.sol >= p.maxEarlySellSol) return 0;
       net += tr.buy ? tr.sol : -tr.sol;
     }
     if (net < p.minNetSol) return 0;
-    const base = Math.min(p.baseSol + p.perBuyerSol * t.buyers.size, p.maxFirstSol);
-    // Momentum tier: a launch already up 10% or more off create, with a full
-    // buyer bench, gets 1.5x size — strong opens are the ones that run.
-    const tier = runup >= 1.1 ? 1.5 : 1;
-    return Math.min(base * tier, p.maxFirstSol);
+    // Flat size: no momentum tier, no per-buyer top-up. The tier rewarded
+    // the most-pumped coins, which is exactly the adverse selection that
+    // bled round 2 out; a breather entry gets one clean size.
+    return Math.min(p.baseSol, p.maxFirstSol);
   };
 
   return {
@@ -283,8 +325,10 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
           t.created = e.slot;
           t.creator = e.creator;
           t.createPrice = Number(e.virtual_quote_reserves) / Number(e.virtual_token_reserves);
+          t.peakPrice = t.createPrice;
           t.lastTrade = e.slot;
           seen.add(e.mint);
+          watch.add(e.mint);
         } else if (e.event === 'TradeEvent') {
           const t = tapeFor(e.mint);
           const sol = Number(e.sol_amount) / LAMPORTS;
@@ -295,6 +339,8 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
           } else if (isDev) {
             t.devSold = true;
           }
+          const price = Number(e.virtual_quote_reserves) / Number(e.virtual_token_reserves);
+          if (price > t.peakPrice) t.peakPrice = price;
           t.trades.push({ slot: e.slot, buy: e.is_buy, sol, user: e.user });
           t.lastTrade = e.slot;
           seen.add(e.mint);
@@ -302,6 +348,13 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
         } else {
           tapeFor(e.mint).done = true;
         }
+      }
+      // Prune the entry watchlist: a curve leaves it once it is done,
+      // completed, or older than the entry window, so entries are decided
+      // even on batches where the coin itself had no event.
+      for (const mint of watch) {
+        const t = tapes.get(mint);
+        if (t === undefined || t.done || t.created === null || now - t.created > p.maxAge) watch.delete(mint);
       }
       const marks = new Map(batch.marks.map((m) => [m.mint, m] as const));
       const pendingCount = new Map<Pubkey, number>();
@@ -355,7 +408,7 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
         if (!h.tookPart && !h.exiting && cost > 0 && value >= cost * (1 + p.partTp)) {
           if (pendingCount.has(mint)) continue;
           if (orders.length >= cap) break;
-          const part = (BigInt(pos.token_amount) * 3n) / 5n; // partSol = 0.6
+          const part = (BigInt(pos.token_amount) * BigInt(Math.round(p.partSol * 100))) / 100n;
           if (part > 0n) {
             orders.push({ side: 'sell', mint, token_amount: part, max_slippage_bps: 10000 });
             h.tookPart = true;
@@ -402,7 +455,7 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
         let mainLeft = p.maxMain - held.size;
         let exposure = 0;
         for (const [mint, h] of held) exposure += Math.max(h.invested, Number(state.positions.get(mint)?.cost_lamports ?? 0n) / LAMPORTS);
-        for (const mint of seen) {
+        for (const mint of watch) {
           if (orders.length >= cap) break;
           const curve = state.curves.get(mint);
           if (curve === undefined || curve.complete) continue;
@@ -423,6 +476,7 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
           exposure += amount;
           held.set(mint, { opened: now, peakValue: 0, invested: amount, exiting: false, filled: false, tookPart: false, lastValue: 0 });
           t.entries++;
+          watch.delete(mint);
           slotsLeft--;
           mainLeft--;
         }
